@@ -16,18 +16,21 @@ for Deep Robotics robots (Lite3, M20, M20S, DR02, S10).
 - Scripts: `scripts/reinforcement_learning/rsl_rl/{train,play}.py`, `scripts/tools/`
 - Runs: `logs/rsl_rl/<experiment_name>/<date>_<run_name>/model_<iter>.pt`
 
-## Running on this machine
+## Running
 
-Isaac Lab lives in `/home/eidel/projects/IsaacLab`, its Python is
-`/home/eidel/projects/IsaacLab/env_isaaclab/bin/python` (3.11). `rl_training` is **not**
-pip-installed: prefix every command with `PYTHONPATH=$PWD/source/rl_training`, run from the repo root.
+The commands use the Python of your Isaac Lab installation (3.11). For example, set
+`ISAACLAB_PYTHON=<path to IsaacLab>/env_isaaclab/bin/python`, or use the `python` of the active
+conda or venv environment where Isaac Lab is installed.
+
+If `rl_training` is not pip-installed (`pip install -e source/rl_training`), run from the repo
+root and prefix every command with `PYTHONPATH=$PWD/source/rl_training`.
 
 - Use `python -u` when logging to a file, otherwise output is buffered.
 - Isaac Sim's `app.close()` can hang after a script has finished. Standalone tool scripts end with
   `os._exit(0)`.
 - Do not wrap `env.step` in `torch.inference_mode()`: the next `env.reset()` fails with
   "Inplace update to inference tensor". Use `torch.no_grad()`.
-- One RTX 5060 Ti (16 GB): 4096 envs of the M20 Cargo task take ~7.5 GB and ~7 s per iteration.
+- Reference: on a 16 GB GPU (RTX 5060 Ti), 4096 envs of the M20 Cargo task take ~7.5 GB and ~7 s per iteration.
   An eval or play run fits next to a training run.
 - When killing processes, match the script name in a way that does not match your own shell
   (`pkill -f "play[.]py"`), or kill by PID.
@@ -220,7 +223,7 @@ Lessons that apply to further changes:
 The commands below are run from the repo root. Prefix each with:
 
 ```bash
-PYTHONPATH=$PWD/source/rl_training /home/eidel/projects/IsaacLab/env_isaaclab/bin/python -u
+PYTHONPATH=$PWD/source/rl_training $ISAACLAB_PYTHON -u
 ```
 
 ```bash
@@ -234,8 +237,9 @@ scripts/tools/eval_walk_gait.py --task Rough-Deeprobotics-M20-Cargo-Walk-v0 --ch
 scripts/reinforcement_learning/rsl_rl/play.py --task=Rough-Deeprobotics-M20-Cargo-Walk-v0 --keyboard --checkpoint <path>
 ```
 
-The latest run is `logs/rsl_rl/deeprobotics_m20_cargo_walk_rough/2026-12-12_15-03-26_v3_stand_side/`.
-It was paused at iteration 3749; its last checkpoint is `model_3700.pt`.
+Runs and checkpoints are not in git (`logs/` is ignored). Runs go to
+`logs/rsl_rl/deeprobotics_m20_cargo_walk_rough/<date>_<run_name>/`. The v3 reference run was
+`*_v3_stand_side`; it was paused at iteration 3749, and its last checkpoint is `model_3700.pt`.
 
 ### Open items
 
