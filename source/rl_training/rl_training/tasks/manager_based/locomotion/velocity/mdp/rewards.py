@@ -1446,3 +1446,138 @@ def bad_orientation_penalty(
     asset: RigidObject = env.scene[asset_cfg.name]
     bad = (asset.data.projected_gravity_b[:, 2] > 0) | (asset.data.projected_gravity_b[:, :2].abs() > 0.7).any(-1)
     return bad.float()
+
+def wheel_spin_in_contact(
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    asset_cfg: SceneEntityCfg,
+    contact_threshold: float = 1.0,
+) -> torch.Tensor:
+    """Penalize wheel joint speed while the wheel touches the ground.
+
+    For walking on wheel-legged robots with unlocked wheels: a stance wheel that spins rolls the
+    foot instead of supporting it. ``sensor_cfg`` selects the wheel bodies, ``asset_cfg`` the wheel
+    joints, in the same leg order. Swing wheels are free.
+    """
+    asset: Articulation = env.scene[asset_cfg.name]
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    forces = contact_sensor.data.net_forces_w_history[:, :, sensor_cfg.body_ids, :].norm(dim=-1).max(dim=1)[0]
+    in_contact = forces > contact_threshold
+    wheel_speed = torch.abs(asset.data.joint_vel[:, asset_cfg.joint_ids])
+    return torch.sum(wheel_speed * in_contact, dim=1)
+
+
+def feet_slip_world(
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    asset_cfg: SceneEntityCfg,
+    contact_threshold: float = 1.0,
+) -> torch.Tensor:
+    """Penalize the world-frame horizontal speed of feet in contact.
+
+    Unlike ``feet_slide`` here, which measures foot speed relative to the base, a stance foot that
+    stays in place scores zero at any walking speed. For a wheel foot this catches both sliding and
+    rolling, because the wheel center moves in both cases.
+    """
+    asset: Articulation = env.scene[asset_cfg.name]
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    forces = contact_sensor.data.net_forces_w_history[:, :, sensor_cfg.body_ids, :].norm(dim=-1).max(dim=1)[0]
+    in_contact = forces > contact_threshold
+    foot_speed = torch.norm(asset.data.body_lin_vel_w[:, asset_cfg.body_ids, :2], dim=-1)
+    return torch.sum(foot_speed * in_contact, dim=1)
+
+
+def trot_contact_pattern(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    command_threshold: float = 0.1,
+    contact_threshold: float = 1.0,
+) -> torch.Tensor:
+    """Reward trot support: exactly one diagonal pair on the ground, the other in the air.
+
+    ``sensor_cfg.body_names`` must list the feet in the order FL, FR, HL, HR. The reward is 1 when
+    {FL, HR} are down and {FR, HL} are up, or the reverse, else 0. Standing or shuffling on all
+    four feet earns nothing, so the term cannot be gamed by rolling. Active for any nonzero
+    command, including pure turning, so it also teaches stepping in place. Needs no gait clock.
+    """
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    forces = contact_sensor.data.net_forces_w[:, sensor_cfg.body_ids, :].norm(dim=-1)
+    c = forces > contact_threshold
+    fl, fr, hl, hr = c[:, 0], c[:, 1], c[:, 2], c[:, 3]
+    pair_a = fl & hr & ~fr & ~hl
+    pair_b = fr & hl & ~fl & ~hr
+    reward = (pair_a | pair_b).float()
+    cmd = torch.linalg.norm(env.command_manager.get_command(command_name)[:, :3], dim=1)
+    return reward * (cmd > command_threshold)
+
+
+def feet_air_time_clipped(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    max_air_time: float = 0.5,
+    command_threshold: float = 0.1,
+) -> torch.Tensor:
+    """Reward each touchdown with its swing duration, capped at ``max_air_time``.
+
+    Always non-negative: unlike ``(air_time - threshold)`` kernels, a short first step is never
+    punished, so the policy is not pushed to keep its feet on the ground.
+    """
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    first_contact = contact_sensor.compute_first_contact(env.step_dt)[:, sensor_cfg.body_ids]
+    last_air_time = contact_sensor.data.last_air_time[:, sensor_cfg.body_ids]
+    reward = torch.sum(torch.clamp(last_air_time, max=max_air_time) * first_contact, dim=1)
+    cmd = torch.linalg.norm(env.command_manager.get_command(command_name)[:, :3], dim=1)
+    return reward * (cmd > command_threshold)
+
+
+def all_feet_contact_without_cmd(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    command_threshold: float = 0.1,
+    contact_threshold: float = 1.0,
+) -> torch.Tensor:
+    """Reward standing on all feet when the command is zero.
+
+    Unlike ``feet_contact_without_cmd``, which counts touchdowns and so pays for stepping in place,
+    this pays every step that all feet are on the ground, so holding a foot up earns nothing.
+    """
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    forces = contact_sensor.data.net_forces_w[:, sensor_cfg.body_ids, :].norm(dim=-1)
+    all_down = torch.all(forces > contact_threshold, dim=1).float()
+    cmd = torch.linalg.norm(env.command_manager.get_command(command_name)[:, :3], dim=1)
+    return all_down * (cmd < command_threshold)
+
+
+def swing_foot_clearance(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    asset_cfg: SceneEntityCfg,
+    target_clearance: float = 0.08,
+    command_threshold: float = 0.1,
+    contact_threshold: float = 1.0,
+) -> torch.Tensor:
+    """Reward lifting swing feet up to ``target_clearance`` above the stance feet.
+
+    The ground under the robot is estimated as the mean height of the feet in contact, so the term
+    works on rough terrain without a per-foot height scan. Clearance above the target earns
+    nothing extra. Returns the mean over swing feet of clamp(dz, 0, target) / target, in [0, 1];
+    zero when no foot is in contact or none is in the air, and zero without a command.
+    """
+    asset: RigidObject = env.scene[asset_cfg.name]
+    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
+    forces = contact_sensor.data.net_forces_w[:, sensor_cfg.body_ids, :].norm(dim=-1)
+    contact = forces > contact_threshold
+    foot_z = asset.data.body_pos_w[:, asset_cfg.body_ids, 2]
+    n_stance = contact.sum(dim=1)
+    ground = (foot_z * contact).sum(dim=1) / n_stance.clamp(min=1)
+    clearance = torch.clamp(foot_z - ground.unsqueeze(1), 0.0, target_clearance) / target_clearance
+    swing = ~contact
+    n_swing = swing.sum(dim=1)
+    reward = (clearance * swing).sum(dim=1) / n_swing.clamp(min=1)
+    reward *= (n_stance > 0).float()
+    cmd = torch.linalg.norm(env.command_manager.get_command(command_name)[:, :3], dim=1)
+    return reward * (cmd > command_threshold)

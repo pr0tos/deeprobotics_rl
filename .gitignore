@@ -40,3 +40,7 @@ _build
 CLAUDE.md
 
 **/usd/*
+
+# M20 Cargo robot description: not redistributed here, see AGENTS.md
+/m20_cargo_description/
+/m20_cargo_description.zip
