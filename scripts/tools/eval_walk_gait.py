@@ -88,6 +88,11 @@ def main():
     sensor = base.scene.sensors["contact_forces"]
     foot_pattern = getattr(env_cfg, "foot_link_name", ".*_wheel")
     foot_ids_robot = robot.find_bodies(foot_pattern, preserve_order=True)[0]
+    # Confirm the test friction reached the simulator: (static, dynamic, restitution) per shape.
+    mat_props = robot.root_physx_view.get_material_properties()
+    print(f"[eval] robot shape friction static/dynamic: "
+          f"{mat_props[..., 0].min().item():.3f}-{mat_props[..., 0].max().item():.3f} / "
+          f"{mat_props[..., 1].min().item():.3f}-{mat_props[..., 1].max().item():.3f}", flush=True)
     foot_names = [robot.body_names[i] for i in foot_ids_robot]
     foot_ids_sensor = sensor.find_bodies(foot_names, preserve_order=True)[0]
     wheel_ids = robot.find_joints([n + "_joint" for n in foot_names], preserve_order=True)[0]

@@ -30,6 +30,40 @@ def camera_follow(env):
     )
 
 
+def camera_orbit_follow(env, init_offset=(-2.5, 1.5, 1.0), smoothing=0.1, camera_path="/OmniverseKit_Persp"):
+    """Keep the viewport camera aimed at robot 0 while the user orbits and zooms with the mouse.
+
+    Each step the camera keeps its current offset from its target, as the user left it by orbiting
+    (Alt + left drag) or zooming (wheel), and the target moves to the robot. The target follows a
+    low-pass filtered robot position, so the view does not shake with every step of the gait.
+    ``init_offset`` is the first camera position relative to the robot, in its heading frame.
+    """
+    import numpy as np
+
+    robot = env.unwrapped.scene["robot"]
+    robot_pos = robot.data.root_pos_w[0].detach().cpu().numpy().astype(np.float64)
+    st = camera_orbit_follow.__dict__
+    if "target" not in st:
+        yaw_q = math_utils.yaw_quat(robot.data.root_quat_w[0:1])
+        offset_w = math_utils.quat_apply(
+            yaw_q, torch.tensor([init_offset], dtype=torch.float32, device=yaw_q.device)
+        )[0].cpu().numpy().astype(np.float64)
+        st["target"] = robot_pos.copy()
+        st["offset"] = offset_w
+    else:
+        try:
+            from omni.kit.viewport.utility.camera_state import ViewportCameraState
+
+            state = ViewportCameraState(camera_path)
+            st["offset"] = np.array(state.position_world) - np.array(state.target_world)
+        except Exception:
+            pass  # no viewport (headless): keep the last offset
+        st["target"] = st["target"] + smoothing * (robot_pos - st["target"])
+    env.unwrapped.sim.set_camera_view(
+        eye=tuple(st["target"] + st["offset"]), target=tuple(st["target"]), camera_prim_path=camera_path
+    )
+
+
 
 
 import os

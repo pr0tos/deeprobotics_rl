@@ -61,7 +61,7 @@ app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
 # import after SimulationApp is created to avoid early Omniverse/pxr imports
-from rl_utils import camera_follow
+from rl_utils import camera_orbit_follow
 
 """Check for minimum supported RSL-RL version."""
 
@@ -509,7 +509,7 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
                 break
 
         if args_cli.keyboard:
-            camera_follow(env)
+            camera_orbit_follow(env)
 
         # time delay for real-time evaluation
         sleep_time = dt - (time.time() - start_time)
