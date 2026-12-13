@@ -1,0 +1,9 @@
+# Only send the training package and scripts to the builder.
+**
+!source/
+!source/rl_training/
+!source/rl_training/**
+!scripts/
+!scripts/**
+**/__pycache__
+**/*.egg-info
